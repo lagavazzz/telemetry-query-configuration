@@ -4,7 +4,7 @@
 	"name": "Telemetry query preview",
 	"version": "1.1.0",
 	"namespace": "TelemetryQueryPreview",
-	"author": "Telemetry query preview module contributors",
+	"author": "Aleksandrs Petrovs-Gavrilovs",
 	"url": "https://github.com/<your-account>/zabbix-module-telemetry-query-preview",
 	"description": "Shows which time range a telemetry query item collects on each run: update interval, time shift, lookback limit and granularity buckets, with clock times.",
 	"assets": {
