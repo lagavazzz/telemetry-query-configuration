@@ -2,7 +2,7 @@
 	"manifest_version": 2.0,
 	"id": "telemetry-query-preview",
 	"name": "Telemetry query preview",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"namespace": "TelemetryQueryPreview",
 	"author": "Telemetry query preview module contributors",
 	"url": "https://github.com/<your-account>/zabbix-module-telemetry-query-preview",

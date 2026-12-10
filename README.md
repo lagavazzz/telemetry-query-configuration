@@ -8,11 +8,11 @@ It adds a *Collection preview* to the item, item prototype and discovery rule fo
 
 ## What it shows
 
-One bar per setting on a common time axis ending at the next run (*now*), with clock times on the bars:
+One bar per setting on a common, linear time axis ending at the next run (*now*), with clock times on the bars:
 
 | Row | Meaning |
 |---|---|
-| **Update interval** | The last four runs and when they happen |
+| **Update interval** | The runs on the axis and when they happen (runs too dense to draw one by one are shown as one band, with a line per run) |
 | **Time shift** | The newest part of the data that is not collected yet (`now − time shift … now`) |
 | **Lookback limit** | The furthest a single run reaches back |
 | **Granularity** | The buckets collected by the current run (solid) and the previous runs (dashed), with gaps marked |
@@ -26,11 +26,26 @@ Below the bars a short summary tells you:
 - how much missed data is **caught up** after an interruption;
 - when **no data** is collected at all (lookback limit shorter than granularity).
 
-Very long windows (e.g. 24h granularity with a 15m interval) are drawn on a compressed axis, marked with `//`.
+### Time axis
 
-| Hopping aggregation | Hopping aggregation with gaps |
+Every bar is drawn to scale: a 3d lookback limit is 72 times as long as a 1h update interval. The axis covers the
+last four runs and the furthest a run reaches back (time shift + lookback limit, or time shift + granularity for
+hopping windows), so its length follows the values in the form.
+
+- Clock times are shown under the bars at round steps (1s … 1w, chosen to fit the width), with the date at
+  midnight and the next run (*now*) at the right end. Grid lines at every step run through all bars.
+- Texts of bars too narrow for them (e.g. a 15m time shift next to a 24h window) are shown next to the bar;
+  the full text is always in the tooltip.
+- Dense runs and buckets are drawn as one band whose stripes are still to scale (one line per run, or the
+  collected part and the gap of every run).
+
+| Hopping aggregation (24h windows, overlap) | Lookback limit shorter than the update interval (gaps) |
 |---|---|
 | ![Hopping](docs/preview-hopping.png) | ![Gaps](docs/preview-gaps.png) |
+
+| Long lookback limit (3d, 1h interval) | Dark theme |
+|---|---|
+| ![Long lookback](docs/preview-long.png) | ![Dark theme](docs/preview-dark.png) |
 
 ### How the preview is calculated
 
@@ -66,7 +81,7 @@ Zabbix frontend **8.0** with the *Telemetry query* item type (developed and test
    ```bash
    cd /usr/share/zabbix/modules            # Docker images and most packages
    git clone https://github.com/<your-account>/zabbix-module-telemetry-query-preview.git telemetry-query-preview
-   # or: unzip telemetry-query-preview-1.0.0.zip
+   # or: unzip telemetry-query-preview-1.1.0.zip
    chmod -R o+rX telemetry-query-preview
    ```
 

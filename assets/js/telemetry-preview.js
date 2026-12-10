@@ -27,9 +27,21 @@
  */
 class TelemetryQueryPreview {
 
+	// The axis always shows at least this many runs.
 	static RUNS_SHOWN = 4;
-	static RUNS_SIMULATED = 32;
+	// Runs simulated before the shown ones, so that the steady state is shown.
+	static RUNS_WARMUP = 8;
 	static MAX_BUCKETS_DRAWN = 120;
+	// Narrowest run (px) that is drawn on its own; denser runs are drawn as one band.
+	static MIN_RUN_PX = 12;
+	// Narrowest bucket (px) that is drawn on its own; denser buckets are drawn as one striped bar.
+	static MIN_BUCKET_PX = 3;
+	// Minimum distance (px) between labelled ticks of the time axis.
+	static MIN_TICK_PX = 64;
+	static TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200,
+		86400, 172800, 604800];
+	// Width of the row labels (px), see .tqp-row-label in the stylesheet.
+	static LABEL_WIDTH = 132;
 	static INSTANCES = new WeakMap();
 
 	static LIMITS = {
@@ -210,11 +222,14 @@ class TelemetryQueryPreview {
 		return {lower: start, upper: start + Math.floor((now - start) / granularity) * granularity, hopping: false};
 	}
 
-	static simulate({delay, time_shift, lookback_limit, granularity}, now) {
+	/**
+	 * Simulate the runs up to "now" and return the last "count" of them (oldest first).
+	 */
+	static simulate({delay, time_shift, lookback_limit, granularity}, now, count) {
 		const runs = [];
 		let lasttimestamp = 0;
 
-		for (let i = TelemetryQueryPreview.RUNS_SIMULATED - 1; i >= 0; i--) {
+		for (let i = count + TelemetryQueryPreview.RUNS_WARMUP - 1; i >= 0; i--) {
 			const run = now - i * delay;
 			const window = TelemetryQueryPreview.bounds(lookback_limit, granularity, run, lasttimestamp);
 
@@ -230,7 +245,7 @@ class TelemetryQueryPreview {
 		}
 
 		return {
-			runs: runs.slice(-TelemetryQueryPreview.RUNS_SHOWN),
+			runs: runs.slice(-count),
 			first: TelemetryQueryPreview.bounds(lookback_limit, granularity, now, 0)
 		};
 	}
@@ -267,39 +282,118 @@ class TelemetryQueryPreview {
 			return;
 		}
 
-		this.field.replaceChildren(this.build(values));
+		this.field.replaceChildren(this.build(values, this.trackWidth()));
 		TelemetryQueryPreview.fitLabels(this.field);
+		TelemetryQueryPreview.fitAxis(this.field);
 	}
 
 	/**
-	 * Hide texts that do not fit into their bar (the full text stays in the tooltip).
+	 * Expected width of the bars (px); used to choose the time axis ticks and what can be drawn separately.
+	 */
+	trackWidth() {
+		const width = Math.min(this.field.clientWidth || 760, 760);
+
+		return Math.max(width, 420) - TelemetryQueryPreview.LABEL_WIDTH;
+	}
+
+	/**
+	 * Hide texts that do not fit into their bar (the full text stays in the tooltip). Narrow bars that are worth
+	 * reading (time shift, lookback limit, the current run's buckets) get their text next to the bar instead,
+	 * when the track is free on the left.
 	 */
 	static fitLabels(root) {
 		for (const segment of root.querySelectorAll('.tqp-seg')) {
-			for (const selector of ['.tqp-seg-time', '.tqp-seg-main']) {
-				const text = segment.querySelector(selector);
+			const texts = [...segment.querySelectorAll('.tqp-seg-main, .tqp-seg-time')];
 
-				if (text !== null && segment.scrollWidth > segment.clientWidth + 1) {
+			if (texts.length === 0 || segment.scrollWidth <= segment.clientWidth + 1) {
+				continue;
+			}
+
+			if (segment.dataset.outside !== undefined && TelemetryQueryPreview.labelOutside(segment, texts)) {
+				texts.forEach(text => text.remove());
+				continue;
+			}
+
+			// Drop the clock time first, then the duration.
+			for (const text of texts.reverse()) {
+				if (segment.scrollWidth > segment.clientWidth + 1) {
 					text.remove();
 				}
 			}
 		}
 	}
 
-	build(values) {
+	static labelOutside(segment, texts) {
+		const track = segment.parentElement;
+		const label = TelemetryQueryPreview.el('div', 'tqp-out', texts.map(text => text.cloneNode(true)), {
+			style: `right: calc(${100 - parseFloat(segment.style.left)}% + 4px)`
+		});
+
+		track.append(label);
+
+		const rect = label.getBoundingClientRect();
+		const blocked = rect.left < track.getBoundingClientRect().left + 2
+			|| [...track.querySelectorAll('.tqp-seg')].some(other => {
+				if (other === segment || other.classList.contains('tqp-shift-ghost')) {
+					return false;
+				}
+
+				const other_rect = other.getBoundingClientRect();
+
+				return other_rect.right > rect.left - 2 && other_rect.left < rect.right + 2;
+			});
+
+		if (blocked) {
+			label.remove();
+		}
+
+		return !blocked;
+	}
+
+	/**
+	 * Hide time axis labels that would overlap the "now" label, each other or the left edge.
+	 */
+	static fitAxis(root) {
+		for (const axis of root.querySelectorAll('.tqp-axis')) {
+			const left = axis.getBoundingClientRect().left;
+			let limit = axis.querySelector('.tqp-axis-now').getBoundingClientRect().left - 8;
+
+			for (const label of [...axis.querySelectorAll('.tqp-tick-label')].reverse()) {
+				const rect = label.getBoundingClientRect();
+
+				if (rect.right > limit || rect.left < left) {
+					label.remove();
+				}
+				else {
+					limit = rect.left - 8;
+				}
+			}
+		}
+	}
+
+	build(values, width) {
 		const el = TelemetryQueryPreview.el;
 		const fd = TelemetryQueryPreview.formatDuration;
 		const {delay, time_shift, lookback_limit, granularity} = values;
 
 		// Example "now": the next run aligned to the update interval.
 		const now = Math.ceil(Date.now() / 1000 / delay) * delay;
-		const {runs, first} = TelemetryQueryPreview.simulate(values, now);
-		const current = runs[runs.length - 1];
 
-		// Time axis: everything that is drawn must fit; very long windows are drawn on a compressed axis.
-		const recent_from = now - TelemetryQueryPreview.RUNS_SHOWN * delay;
-		const domain_from = Math.min(recent_from, now - time_shift - lookback_limit, ...runs.map(r => r.from));
-		const axis = TelemetryQueryPreview.makeAxis(domain_from, now, Math.min(recent_from, now - time_shift));
+		// Linear time axis, so that every bar is as long as the time it stands for. It covers the last runs and
+		// the furthest a run reaches back (time shift + lookback limit, or time shift + granularity when hopping).
+		const axis = TelemetryQueryPreview.makeAxis(now,
+			Math.max(TelemetryQueryPreview.RUNS_SHOWN * delay, time_shift + Math.max(lookback_limit, granularity)),
+			width
+		);
+
+		// Runs too dense to draw one by one are drawn as a band.
+		const dense = delay / axis.span * width < TelemetryQueryPreview.MIN_RUN_PX;
+		const {runs, first} = TelemetryQueryPreview.simulate(values, now, dense
+			? TelemetryQueryPreview.RUNS_SHOWN
+			: Math.max(Math.ceil(axis.span / delay), TelemetryQueryPreview.RUNS_SHOWN)
+		);
+		const current = runs[runs.length - 1];
+		const previous = runs[runs.length - 2];
 		const fmt = TelemetryQueryPreview.timeFormatter(now, [delay, time_shift, lookback_limit, granularity]);
 		const range = (from, to) => {
 			const day = t => new Date(t * 1000).toDateString();
@@ -312,18 +406,31 @@ class TelemetryQueryPreview {
 
 		const root = el('div', 'tqp');
 
-		root.append(el('div', 'tqp-direction', [el('span', null, '← past'), el('span', null, 'now →')]));
-
-		// 1. Update interval: the last runs.
+		// 1. Update interval: the runs on the axis.
 		const runs_track = this.track(axis);
 
-		runs.forEach((run, i) => {
-			const is_current = i === runs.length - 1;
+		if (dense) {
+			const count = Math.round((now - delay - axis.from) / delay);
+
+			const band = this.segment(runs_track, axis, axis.from, now - delay, 'tqp-run tqp-run-many',
+				[`every ${fd(delay)}`, `${count} runs`],
+				`${count} earlier runs, every ${fd(delay)}`
+			);
+
+			// One line per run, to scale.
+			TelemetryQueryPreview.pattern(band, delay, now - delay - axis.from, width * (now - delay - axis.from) / axis.span,
+				'linear-gradient(90deg, var(--tqp-run-border) 0 1px, transparent 1px)'
+			);
+		}
+
+		for (const run of dense ? [current] : runs) {
+			const is_current = run === current;
+
 			this.segment(runs_track, axis, run.run - delay, run.run, is_current ? 'tqp-run tqp-current' : 'tqp-run',
 				[fd(delay), `run ${fmt(run.run)}`],
 				`${is_current ? 'Current run' : 'Run'} at ${fmt(run.run)} (update interval ${fd(delay)})`
 			);
-		});
+		}
 
 		root.append(this.row('Update interval', fd(delay), runs_track));
 
@@ -332,7 +439,8 @@ class TelemetryQueryPreview {
 
 		if (time_shift > 0) {
 			this.segment(shift_track, axis, now - time_shift, now, 'tqp-shift', [fd(time_shift), range(now - time_shift, now)],
-				`Time shift ${fd(time_shift)}: the newest ${fd(time_shift)} (${range(now - time_shift, now)}) is not collected yet`
+				`Time shift ${fd(time_shift)}: the newest ${fd(time_shift)} (${range(now - time_shift, now)}) is not collected yet`,
+				true
 			);
 		}
 		else {
@@ -347,48 +455,89 @@ class TelemetryQueryPreview {
 		this.segment(lookback_track, axis, now - time_shift - lookback_limit, now - time_shift, 'tqp-lookback',
 			[fd(lookback_limit), range(now - time_shift - lookback_limit, now - time_shift)],
 			`Lookback limit ${fd(lookback_limit)}: a run never reads data older than `
-				+ `${range(now - time_shift - lookback_limit, now - time_shift)}`
+				+ `${range(now - time_shift - lookback_limit, now - time_shift)}`,
+			true
 		);
 		this.placeholder(lookback_track, axis, now, time_shift);
 		root.append(this.row('Lookback limit', fd(lookback_limit), lookback_track));
 
-		// 4. Granularity: buckets collected by the shown runs (current run highlighted).
+		// 4. Granularity: buckets collected by the runs on the axis (current run highlighted).
 		const bucket_track = this.track(axis, true);
+		const bucket_px = granularity / axis.span * width;
+		const overlap = current.lower < previous.upper;
+		let drawn = runs.filter(run => run.to > run.from && run.to > axis.from);
 
-		for (const run of runs) {
+		if (overlap) {
+			// Overlapping windows: older runs would only be drawn under the newer ones.
+			drawn = drawn.slice(-TelemetryQueryPreview.RUNS_SHOWN);
+		}
+		else if (dense) {
+			// Earlier runs as one bar: in the steady state they all collect the same amount.
+			drawn = [current];
+
+			if (previous.to > previous.from && previous.to > axis.from) {
+				const gap = current.lower - previous.upper;
+				const band_span = previous.to - axis.from;
+				const band = this.segment(bucket_track, axis, axis.from, previous.to,
+					`tqp-bucket tqp-bucket-many${gap > 0 ? ' tqp-bucket-gaps' : ''}`,
+					[`${previous.buckets} × ${fd(granularity)} per run`, gap > 0 ? `${fd(gap)} gap after each` : 'earlier runs'],
+					`Earlier runs (every ${fd(delay)}) collect ${previous.buckets} × ${fd(granularity)} each`
+						+ (gap > 0 ? `, followed by a ${fd(gap)} gap that is not collected` : '')
+				);
+				const band_px = width * band_span / axis.span;
+
+				// To scale: the collected part and the gap of every run, or the bucket borders.
+				if (gap > 0) {
+					const collected = (delay - gap) / delay * 100;
+
+					TelemetryQueryPreview.pattern(band, delay, band_span, band_px, `linear-gradient(90deg, transparent 0 `
+						+ `${100 - collected}%, var(--tqp-bucket-old-bg) ${100 - collected}%)`
+					);
+				}
+				else {
+					TelemetryQueryPreview.pattern(band, granularity, band_span, band_px,
+						'linear-gradient(90deg, var(--tqp-bucket-border) 0 1px, transparent 1px)'
+					);
+				}
+			}
+		}
+
+		for (const run of drawn) {
 			const is_current = run === current;
 
-			if (run.to <= run.from) {
-				continue;
-			}
+			// Texts of older overlapping windows would be cut off by the newer ones.
+			const labelled = is_current || !overlap;
 
-			if (run.buckets <= TelemetryQueryPreview.MAX_BUCKETS_DRAWN
-					&& (axis.x(run.to) - axis.x(run.from)) / run.buckets >= 0.35) {
+			if (run.buckets <= TelemetryQueryPreview.MAX_BUCKETS_DRAWN && bucket_px >= TelemetryQueryPreview.MIN_BUCKET_PX) {
 				for (let b = 0; b < run.buckets; b++) {
 					const from = run.from + b * granularity;
 
 					this.segment(bucket_track, axis, from, from + granularity,
 						`tqp-bucket${is_current ? ' tqp-current' : ''}`,
-						run.buckets === 1 ? [fd(granularity), range(from, from + granularity)] : [],
-						`Bucket ${range(from, from + granularity)}${is_current ? ' (current run)' : ` (run at ${fmt(run.run)})`}`
+						run.buckets === 1 && labelled ? [fd(granularity), range(from, from + granularity)] : [],
+						`Bucket ${range(from, from + granularity)}${is_current ? ' (current run)' : ` (run at ${fmt(run.run)})`}`,
+						is_current
 					);
 				}
 			}
 			else {
 				this.segment(bucket_track, axis, run.from, run.to, `tqp-bucket tqp-bucket-many${is_current ? ' tqp-current' : ''}`,
-					[`${run.buckets} × ${fd(granularity)}`, range(run.from, run.to)],
+					labelled ? [`${run.buckets} × ${fd(granularity)}`, range(run.from, run.to)] : [],
 					`${run.buckets} buckets of ${fd(granularity)}: ${range(run.from, run.to)}`
-						+ (is_current ? ' (current run)' : ` (run at ${fmt(run.run)})`)
+						+ (is_current ? ' (current run)' : ` (run at ${fmt(run.run)})`),
+					is_current
 				);
 			}
 		}
 
-		// Gaps between the ranges of consecutive runs.
-		for (let i = 1; i < runs.length; i++) {
-			const gap_from = runs[i - 1].to;
-			const gap_to = runs[i].from;
+		// Gaps between the ranges of consecutive runs (also the one that starts before the axis).
+		const gap_runs = dense ? [previous, current] : runs;
 
-			if (gap_to > gap_from && runs[i].to > runs[i].from) {
+		for (let i = 1; i < gap_runs.length; i++) {
+			const gap_from = gap_runs[i - 1].to;
+			const gap_to = gap_runs[i].from;
+
+			if (gap_to > gap_from && gap_runs[i].to > gap_runs[i].from) {
 				this.segment(bucket_track, axis, gap_from, gap_to, 'tqp-gap', [`${fd(gap_to - gap_from)} gap`],
 					`Not collected: ${range(gap_from, gap_to)}`
 				);
@@ -397,6 +546,9 @@ class TelemetryQueryPreview {
 
 		this.placeholder(bucket_track, axis, now, time_shift);
 		root.append(this.row('Granularity', fd(granularity), bucket_track));
+
+		// Time axis under the bars.
+		root.append(this.axisRow(axis, now, fmt));
 
 		// Summary.
 		root.append(this.summary(values, runs, first, now, fmt, range));
@@ -475,19 +627,32 @@ class TelemetryQueryPreview {
 		]);
 	}
 
+	/**
+	 * A bar track with a grid line at every tick of the time axis.
+	 */
 	track(axis, hatched = false) {
-		const track = TelemetryQueryPreview.el('div', `tqp-track${hatched ? ' tqp-hatched' : ''}`);
+		const el = TelemetryQueryPreview.el;
+		const track = el('div', `tqp-track${hatched ? ' tqp-hatched' : ''}`);
 
-		if (axis.break !== null) {
-			track.append(TelemetryQueryPreview.el('span', 'tqp-break-line', null, {style: `left: ${axis.break}%`}));
+		for (const tick of axis.ticks) {
+			track.append(el('span', `tqp-grid${TelemetryQueryPreview.isMidnight(tick) ? ' tqp-grid-day' : ''}`, null,
+				{style: `left: ${axis.x(tick)}%`}
+			));
 		}
 
 		return track;
 	}
 
-	segment(track, axis, from, to, cls, texts, title) {
+	/**
+	 * Draw the part of [from, to) that is on the axis.
+	 */
+	segment(track, axis, from, to, cls, texts, title, outside = false) {
+		if (to <= axis.from || from >= axis.to) {
+			return null;
+		}
+
 		const left = axis.x(from);
-		const width = Math.max(axis.x(to) - left, 0.25);
+		const width = axis.x(to) - left;
 		const el = TelemetryQueryPreview.el;
 		const segment = el('div', `tqp-seg ${cls}`, texts.length > 0
 			? [el('span', 'tqp-seg-main', texts[0]), texts[1] !== undefined ? el('span', 'tqp-seg-time', texts[1]) : null]
@@ -495,11 +660,29 @@ class TelemetryQueryPreview {
 			{style: `left: ${left}%; width: ${width}%`, title}
 		);
 
-		if (axis.break !== null && left < axis.break && left + width > axis.break) {
-			segment.append(el('span', 'tqp-break', '//', {style: `left: ${(axis.break - left) / width * 100}%`}));
+		if (from < axis.from) {
+			segment.classList.add('tqp-clipped');
+		}
+
+		if (outside) {
+			segment.dataset.outside = '';
 		}
 
 		track.append(segment);
+
+		return segment;
+	}
+
+	/**
+	 * Repeat "image" every "period" seconds over a bar of "span" seconds (and "px" pixels), aligned to its right
+	 * end. Too fine patterns are left out.
+	 */
+	static pattern(segment, period, span, px, image) {
+		if (segment !== null && period / span * px >= 2) {
+			segment.style.backgroundImage = image;
+			segment.style.backgroundSize = `${period / span * 100}% 100%`;
+			segment.style.backgroundPosition = 'right';
+		}
 	}
 
 	placeholder(track, axis, now, time_shift) {
@@ -512,24 +695,55 @@ class TelemetryQueryPreview {
 	}
 
 	/**
-	 * Linear axis, or a broken axis when the far past would squeeze the recent runs into a few pixels.
+	 * Clock times under the bars, with the date at midnight and "now" at the right end.
 	 */
-	static makeAxis(from, to, recent_from) {
-		const span = Math.max(to - from, 1);
-		const recent = Math.max(to - recent_from, 1);
+	axisRow(axis, now, fmt) {
+		const el = TelemetryQueryPreview.el;
+		const with_seconds = axis.step < 60 || now % 60 !== 0;
+		const time = new Intl.DateTimeFormat(undefined, {
+			hour: '2-digit', minute: '2-digit', ...(with_seconds ? {second: '2-digit'} : {}), hour12: false
+		});
+		const date = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
+		const ticks = axis.ticks.map(tick => {
+			const midnight = TelemetryQueryPreview.isMidnight(tick);
 
-		if (from >= recent_from || span <= recent * 3) {
-			return {x: t => (t - from) / span * 100, break: null};
+			return el('span', `tqp-tick${midnight ? ' tqp-tick-day' : ''}`,
+				el('span', 'tqp-tick-label', midnight ? date.format(new Date(tick * 1000)) : time.format(new Date(tick * 1000))),
+				{style: `left: ${axis.x(tick)}%`}
+			);
+		});
+
+		return el('div', 'tqp-axis', [
+			...ticks,
+			el('span', 'tqp-axis-now', ['now ', el('strong', null, fmt(now))], {title: 'Next run (example)'})
+		]);
+	}
+
+	/**
+	 * Linear time axis ending at "now", at least "min_span" long, rounded up to whole ticks. Ticks fall on round
+	 * local clock times and are at least MIN_TICK_PX apart.
+	 */
+	static makeAxis(to, min_span, width) {
+		const max_ticks = Math.max(Math.floor(width / TelemetryQueryPreview.MIN_TICK_PX), 2);
+		const steps = TelemetryQueryPreview.TICK_STEPS;
+		const step = steps.find(s => min_span / s <= max_ticks)
+			?? steps[steps.length - 1] * Math.ceil(min_span / max_ticks / steps[steps.length - 1]);
+		const span = Math.ceil(min_span / step) * step;
+		const from = to - span;
+		const offset = -new Date(to * 1000).getTimezoneOffset() * 60;
+		const ticks = [];
+
+		for (let t = Math.floor((from + offset) / step) * step - offset + step; t < to; t += step) {
+			ticks.push(t);
 		}
 
-		const split = 30;
+		return {from, to, span, step, ticks, x: t => (Math.min(Math.max(t, from), to) - from) / span * 100};
+	}
 
-		return {
-			x: t => t <= recent_from
-				? (t - from) / Math.max(recent_from - from, 1) * split
-				: split + (t - recent_from) / recent * (100 - split),
-			break: split / 2
-		};
+	static isMidnight(t) {
+		const d = new Date(t * 1000);
+
+		return d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
 	}
 
 	static timeFormatter(now, durations) {
