@@ -25,6 +25,8 @@
 	--tqp-now: #e45959;
 	--tqp-warning: #c5740b;
 	--tqp-ok: #3a9c4f;
+	--tqp-grid: rgba(31, 44, 51, .16);
+	--tqp-grid-day: rgba(31, 44, 51, .3);
 }
 
 html[theme="dark-theme"],
@@ -46,6 +48,8 @@ html[theme="hc-dark"] {
 	--tqp-muted: #9aa5ab;
 	--tqp-warning: #e8a23a;
 	--tqp-ok: #59c46f;
+	--tqp-grid: rgba(255, 255, 255, .14);
+	--tqp-grid-day: rgba(255, 255, 255, .35);
 }
 
 .tqp-field {
@@ -59,14 +63,6 @@ html[theme="hc-dark"] {
 	color: var(--tqp-text);
 }
 
-.tqp-direction {
-	display: flex;
-	justify-content: space-between;
-	margin-left: 132px;
-	margin-bottom: 4px;
-	color: var(--tqp-muted);
-	font-size: 11px;
-}
 
 .tqp-row {
 	display: flex;
@@ -115,14 +111,6 @@ html[theme="hc-dark"] {
 	font-size: 11px;
 }
 
-.tqp-break-line {
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	width: 0;
-	border-left: 1px dashed var(--tqp-muted);
-	opacity: .5;
-}
 
 .tqp-seg {
 	position: absolute;
@@ -137,8 +125,13 @@ html[theme="hc-dark"] {
 	flex-direction: column;
 	justify-content: center;
 	padding: 0 5px;
+	min-width: 2px;
 	line-height: 11px;
 	cursor: default;
+}
+
+.tqp-seg.tqp-clipped {
+	border-left-style: dotted;
 }
 
 .tqp-seg-main {
@@ -199,6 +192,31 @@ html[theme="hc-dark"] {
 		var(--tqp-bucket-bg);
 }
 
+.tqp-run.tqp-run-many,
+.tqp-bucket.tqp-bucket-many:not(.tqp-current) {
+	opacity: 1;
+}
+
+.tqp-bucket.tqp-bucket-gaps {
+	background-color: transparent;
+}
+
+/* Keep texts readable over the stripes of the bands. */
+.tqp-run-many > span,
+.tqp-bucket-many > span {
+	align-self: flex-start;
+	padding-right: 3px;
+	background: var(--tqp-run-bg);
+}
+
+.tqp-bucket-many > span {
+	background: var(--tqp-bucket-old-bg);
+}
+
+.tqp-bucket-many.tqp-current > span {
+	background: var(--tqp-bucket-bg);
+}
+
 .tqp-gap {
 	background: transparent;
 	border: 0;
@@ -210,15 +228,79 @@ html[theme="hc-dark"] {
 	font-weight: normal;
 }
 
-.tqp-break {
+
+.tqp-grid {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 0;
+	border-left: 1px solid var(--tqp-grid);
+	z-index: 1;
+	pointer-events: none;
+}
+
+.tqp-grid.tqp-grid-day {
+	border-left-color: var(--tqp-grid-day);
+}
+
+/* Text of a bar too narrow for it, drawn on the left of the bar. */
+.tqp-out {
 	position: absolute;
 	top: 2px;
-	transform: translateX(-50%) skewX(-15deg);
+	bottom: 2px;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: flex-end;
+	white-space: nowrap;
+	line-height: 11px;
+	pointer-events: none;
+}
+
+.tqp-axis {
+	position: relative;
+	height: 16px;
+	margin: -2px 0 0 132px;
+	border-top: 1px solid var(--tqp-muted);
+	color: var(--tqp-muted);
+	font-size: 10px;
+	line-height: 12px;
+}
+
+.tqp-tick {
+	position: absolute;
+	top: 0;
+	height: 4px;
+	border-left: 1px solid var(--tqp-muted);
+}
+
+.tqp-tick-label {
+	position: absolute;
+	top: 4px;
+	transform: translateX(-50%);
+	white-space: nowrap;
+}
+
+.tqp-tick-day .tqp-tick-label {
+	color: var(--tqp-text);
 	font-weight: bold;
-	font-size: 14px;
-	letter-spacing: -3px;
-	color: #fff;
-	text-shadow: 0 0 2px rgba(0, 0, 0, .4);
+}
+
+.tqp-axis-now {
+	position: absolute;
+	top: 4px;
+	right: 0;
+	white-space: nowrap;
+	color: var(--tqp-now);
+}
+
+.tqp-axis-now::after {
+	content: '';
+	position: absolute;
+	top: -4px;
+	right: 0;
+	height: 4px;
+	border-right: 2px solid var(--tqp-now);
 }
 
 .tqp-summary {
